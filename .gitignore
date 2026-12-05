@@ -1,0 +1,5 @@
+_ide/
+/Debug/
+/Release/
+build/
+lvgl/
