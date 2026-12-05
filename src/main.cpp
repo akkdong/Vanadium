@@ -225,6 +225,18 @@ static void onCtrlStatus(char* outBuf, size_t outBufSize, void* userData)
     }
 }
 
+static bool onCtrlFramebuffer(const uint32_t** outFb, uint16_t* outWidth, uint16_t* outHeight,
+                              void* userData)
+{
+    (void)userData;
+    const uint32_t* fb = DisplayDriver::getActiveFrameBuffer(outWidth, outHeight);
+    if (!fb)
+        return false;
+    if (outFb)
+        *outFb = fb;
+    return true;
+}
+
 } // anonymous namespace
 
 // ============================================================
@@ -273,10 +285,11 @@ int main()
 
     // 7. Start TCP Control Server
     ControlServer::Callbacks ctrlCb;
-    ctrlCb.onConnectRequest = onCtrlConnect;
-    ctrlCb.onStopRequest    = onCtrlStop;
-    ctrlCb.onStatusRequest  = onCtrlStatus;
-    ctrlCb.userData         = &g_app;
+    ctrlCb.onConnectRequest     = onCtrlConnect;
+    ctrlCb.onStopRequest        = onCtrlStop;
+    ctrlCb.onStatusRequest      = onCtrlStatus;
+    ctrlCb.onFramebufferRequest = onCtrlFramebuffer;
+    ctrlCb.userData             = &g_app;
 
     if (!g_app.ctrlServer.start(APP_CTRL_SERVER_PORT, g_app.accessPin, &ctrlCb))
     {

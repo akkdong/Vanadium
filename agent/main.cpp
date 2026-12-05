@@ -5,12 +5,15 @@
 
 #include "ControlClient.h"
 #include "FastVncServer.h"
+#include "ImageWriter.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -123,6 +126,47 @@ static bool parseCrop(const std::string& s, CropConfig& cropOut)
     return true;
 }
 
+static std::string makeDefaultCaptureFilename()
+{
+    std::time_t now = std::time(nullptr);
+    std::tm tmBuf;
+    localtime_s(&tmBuf, &now);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "vanadium_fb_%04d%02d%02d_%02d%02d%02d.png",
+                  tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
+                  tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec);
+    return std::string(buf);
+}
+
+static bool performFramebufferCapture(ControlClient& client,
+                                      const std::string& outPathArg,
+                                      std::string& errOut)
+{
+    std::string outPath = outPathArg.empty() ? makeDefaultCaptureFilename() : outPathArg;
+    uint16_t w = 0, h = 0;
+    std::vector<uint8_t> raw;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!client.captureFramebuffer(w, h, raw, errOut))
+        return false;
+    const auto t1 = std::chrono::steady_clock::now();
+
+    if (!ImageWriter::saveXrgb8888(outPath,
+                                   reinterpret_cast<const uint32_t*>(raw.data()),
+                                   w, h, errOut))
+    {
+        return false;
+    }
+    const auto t2 = std::chrono::steady_clock::now();
+
+    double rxMs   = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    double saveMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    std::printf("< OK Saved framebuffer (%ux%u, %zu bytes) to '%s' (rx=%.1f ms, save=%.1f ms)\n",
+                static_cast<unsigned>(w), static_cast<unsigned>(h),
+                raw.size(), outPath.c_str(), rxMs, saveMs);
+    return true;
+}
+
 static int printMonitorList()
 {
     std::vector<MonitorInfo> monitors;
@@ -176,6 +220,8 @@ static void printUsage(const char* progName)
         << "                          Authenticate (with --pin) and connect board to external VNC\n"
         << "  stop                    Authenticate (with --pin) and stop VNC display\n"
         << "  status                  Authenticate (with --pin) and query device status\n"
+        << "  capture [output_file]   Download active HDMI framebuffer and save to file\n"
+        << "                          (.png default, .bmp, .jpg, or .raw; aliases: screenshot, fb)\n"
         << "  ping                    Send PING health check (no PIN required)\n"
         << "  shell                   Enter interactive command session\n"
         << "\n"
@@ -202,6 +248,8 @@ static void printUsage(const char* progName)
         << "  " << progName << " 192.168.1.50 --pin 482917 stream --monitor 0 --crop center\n"
         << "  " << progName << " 192.168.1.50 --pin 482917 stream --monitor 0 --crop 0:0:1280:720 --raw\n"
         << "  " << progName << " serve --vnc-port 5900 --crop 640:440\n"
+        << "  " << progName << " 192.168.1.50 --pin 482917 capture screen.png\n"
+        << "  " << progName << " 192.168.1.50 --pin 482917 capture screen.bmp\n"
         << "  " << progName << " 192.168.1.50 --pin 482917 stop\n";
 }
 
@@ -343,6 +391,23 @@ static int runInteractiveShell(ControlClient& client)
             if (client.quit(resp, err))
                 std::cout << "< " << resp << "\n";
             break;
+        }
+
+        // Handle local framebuffer download commands inside the interactive shell
+        size_t sp = lower.find_first_of(" \t");
+        std::string verb = (sp == std::string::npos) ? lower : lower.substr(0, sp);
+        if (verb == "capture" || verb == "screenshot" || verb == "framebuffer" || verb == "fb")
+        {
+            std::string fileArg;
+            if (sp != std::string::npos)
+            {
+                size_t argStart = line.find_first_not_of(" \t", sp);
+                if (argStart != std::string::npos)
+                    fileArg = line.substr(argStart);
+            }
+            if (!performFramebufferCapture(client, fileArg, err))
+                std::cerr << "Error: " << err << "\n";
+            continue;
         }
 
         if (!client.sendCommand(line, resp, err))
@@ -645,6 +710,7 @@ int main(int argc, char* argv[])
             std::string verb = toLowerCopy(cmdArgs[0]);
             std::string resp;
             bool ioOk = false;
+            bool handledDirectly = false;
 
             if (verb == "ping")
             {
@@ -664,6 +730,27 @@ int main(int argc, char* argv[])
                 else
                 {
                     ioOk = client.getStatus(resp, err);
+                }
+            }
+            else if (verb == "capture" || verb == "screenshot" || verb == "framebuffer" || verb == "fb")
+            {
+                if (pin.empty())
+                {
+                    std::cerr << "Error: '" << verb << "' requires --pin <pin>\n";
+                    exitCode = 1;
+                }
+                else
+                {
+                    std::string outPath = (cmdArgs.size() >= 2) ? cmdArgs[1] : "";
+                    if (!performFramebufferCapture(client, outPath, err))
+                    {
+                        std::cerr << "Error: " << err << "\n";
+                        exitCode = 1;
+                    }
+                    else
+                    {
+                        handledDirectly = true;
+                    }
                 }
             }
             else if (verb == "stop" || verb == "disconnect")
@@ -705,7 +792,7 @@ int main(int argc, char* argv[])
                         }
                     }
 
-                    if (exitCode == 0)
+                    if (exitCode == 0 && !handledDirectly)
                     {
                         if (cmdArgs.size() >= 4)
                             vncPass = cmdArgs[3];
@@ -720,7 +807,7 @@ int main(int argc, char* argv[])
                 exitCode = 1;
             }
 
-            if (exitCode == 0)
+            if (exitCode == 0 && !handledDirectly)
             {
                 if (!ioOk)
                 {

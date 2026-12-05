@@ -172,10 +172,26 @@ ControlServer::Session* ControlServer::allocSession()
     return NULL;
 }
 
+void ControlServer::releaseBinaryTx(Session* sess)
+{
+    if (!sess)
+        return;
+
+    if (sess->binOwnedBuf)
+    {
+        free(sess->binOwnedBuf);
+        sess->binOwnedBuf = NULL;
+    }
+    sess->binPtr       = NULL;
+    sess->binRemaining = 0;
+}
+
 bool ControlServer::closeSession(Session* sess, bool abortPcb)
 {
     if (!sess)
         return false;
+
+    releaseBinaryTx(sess);
 
     struct tcp_pcb* pcb = sess->pcb;
     sess->pcb           = NULL;
@@ -190,6 +206,7 @@ bool ControlServer::closeSession(Session* sess, bool abortPcb)
 
     tcp_arg(pcb, NULL);
     tcp_recv(pcb, NULL);
+    tcp_sent(pcb, NULL);
     tcp_poll(pcb, NULL, 0);
     tcp_err(pcb, NULL);
 
@@ -224,6 +241,55 @@ void ControlServer::sendResponse(Session* sess, const char* msg)
         tcp_output(sess->pcb);
 }
 
+void ControlServer::pumpBinaryTx(Session* sess)
+{
+    if (!sess || !sess->pcb || sess->binRemaining == 0 || !sess->binPtr)
+        return;
+
+    bool wroteAny = false;
+    while (sess->binRemaining > 0)
+    {
+        u16_t sndbuf = tcp_sndbuf(sess->pcb);
+        if (sndbuf == 0)
+            break;
+
+        u16_t chunk = (sndbuf > 8192U) ? 8192U : sndbuf;
+        if (static_cast<size_t>(chunk) > sess->binRemaining)
+            chunk = static_cast<u16_t>(sess->binRemaining);
+
+        err_t err = tcp_write(sess->pcb, sess->binPtr, chunk, TCP_WRITE_FLAG_COPY);
+        if (err == ERR_OK)
+        {
+            sess->binPtr       += chunk;
+            sess->binRemaining -= chunk;
+            wroteAny            = true;
+        }
+        else if (err == ERR_MEM)
+        {
+            break;
+        }
+        else
+        {
+            xil_printf("[CtrlSrv] Binary tcp_write failed: %d\r\n", (int)err);
+            releaseBinaryTx(sess);
+            return;
+        }
+    }
+
+    if (wroteAny)
+    {
+        sess->idleTicks = 0;
+        tcp_output(sess->pcb);
+    }
+
+    if (sess->binRemaining == 0)
+    {
+        // All bytes copied into lwIP TX queue; safe to free temporary snapshot buffer
+        releaseBinaryTx(sess);
+        xil_printf("[CtrlSrv] Framebuffer transfer complete\r\n");
+    }
+}
+
 // ============================================================
 // lwIP Static Callbacks
 // ============================================================
@@ -250,6 +316,14 @@ err_t ControlServer::recvCallback(void* arg, struct tcp_pcb* tpcb, struct pbuf* 
         return ERR_ABRT;
     }
     return sess->server->onRecv(sess, tpcb, p, err);
+}
+
+err_t ControlServer::sentCallback(void* arg, struct tcp_pcb* tpcb, u16_t len)
+{
+    Session* sess = static_cast<Session*>(arg);
+    if (!sess || !sess->server)
+        return ERR_OK;
+    return sess->server->onSent(sess, tpcb, len);
 }
 
 err_t ControlServer::pollCallback(void* arg, struct tcp_pcb* tpcb)
@@ -297,6 +371,7 @@ err_t ControlServer::onAccept(struct tcp_pcb* newpcb, err_t err)
     tcp_nagle_disable(newpcb);
     tcp_arg(newpcb, sess);
     tcp_recv(newpcb, recvCallback);
+    tcp_sent(newpcb, sentCallback);
     tcp_poll(newpcb, pollCallback, 2);  // ~1s interval
     tcp_err(newpcb, errCallback);
 
@@ -373,9 +448,26 @@ err_t ControlServer::onRecv(Session* sess, struct tcp_pcb* tpcb, struct pbuf* p,
     return ERR_OK;
 }
 
+err_t ControlServer::onSent(Session* sess, struct tcp_pcb* tpcb, u16_t len)
+{
+    (void)tpcb;
+    (void)len;
+    if (sess && sess->binRemaining > 0)
+    {
+        sess->idleTicks = 0;
+        pumpBinaryTx(sess);
+    }
+    return ERR_OK;
+}
+
 err_t ControlServer::onPoll(Session* sess, struct tcp_pcb* tpcb)
 {
     (void)tpcb;
+    if (sess && sess->binRemaining > 0)
+    {
+        pumpBinaryTx(sess);
+        return ERR_OK;
+    }
 #if APP_CTRL_IDLE_TIMEOUT_TICKS > 0
     if (++sess->idleTicks >= (APP_CTRL_IDLE_TIMEOUT_TICKS / 2))
     {
@@ -394,6 +486,7 @@ void ControlServer::onErr(Session* sess, err_t err)
 {
     xil_printf("[CtrlSrv] TCP error on client session: %d\r\n", (int)err);
     // lwIP has already freed the pcb before calling tcp_err
+    releaseBinaryTx(sess);
     sess->pcb           = NULL;
     sess->inUse         = false;
     sess->authenticated = false;
@@ -445,7 +538,7 @@ bool ControlServer::processLine(Session* sess, char* line)
     if (strEqualsIgnoreCase(cmd, "HELP"))
     {
         sendResponse(sess,
-            "OK Commands: AUTH <pin> | CONNECT <host> [port] [password] | STOP | STATUS | PING | QUIT\r\n");
+            "OK Commands: AUTH <pin> | CONNECT <host> [port] [password] | STOP | STATUS | FRAMEBUFFER | PING | QUIT\r\n");
         return true;
     }
 
@@ -552,6 +645,68 @@ bool ControlServer::processLine(Session* sess, char* line)
         char resp[224];
         snprintf(resp, sizeof(resp), "OK %s\r\n", statusBuf[0] ? statusBuf : "STANDBY");
         sendResponse(sess, resp);
+        return true;
+    }
+
+    if (strEqualsIgnoreCase(cmd, "FRAMEBUFFER") ||
+        strEqualsIgnoreCase(cmd, "CAPTURE") ||
+        strEqualsIgnoreCase(cmd, "SCREENSHOT"))
+    {
+        if (sess->binRemaining > 0)
+        {
+            sendResponse(sess, "ERR Framebuffer transfer already in progress\r\n");
+            return true;
+        }
+
+        if (!m_cb.onFramebufferRequest)
+        {
+            sendResponse(sess, "ERR Framebuffer handler unavailable\r\n");
+            return true;
+        }
+
+        const uint32_t* fb = NULL;
+        uint16_t w = 0, h = 0;
+        if (!m_cb.onFramebufferRequest(&fb, &w, &h, m_cb.userData) || !fb || w == 0 || h == 0)
+        {
+            sendResponse(sess, "ERR Framebuffer unavailable\r\n");
+            return true;
+        }
+
+        const size_t totalBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * sizeof(uint32_t);
+        char hdr[96];
+        int hdrLen = snprintf(hdr, sizeof(hdr), "OK FRAMEBUFFER %u %u XRGB8888 %u\r\n",
+                              (unsigned)w, (unsigned)h, (unsigned)totalBytes);
+        if (hdrLen <= 0 || tcp_sndbuf(sess->pcb) < static_cast<u16_t>(hdrLen))
+        {
+            sendResponse(sess, "ERR TX buffer busy\r\n");
+            return true;
+        }
+
+        // Snapshot the active framebuffer into a temporary heap buffer for tear-free capture
+        uint8_t* snap = static_cast<uint8_t*>(malloc(totalBytes));
+        if (snap)
+        {
+            memcpy(snap, fb, totalBytes);
+            sess->binOwnedBuf = snap;
+            sess->binPtr      = snap;
+        }
+        else
+        {
+            sess->binOwnedBuf = NULL;
+            sess->binPtr      = reinterpret_cast<const uint8_t*>(fb);
+        }
+
+        if (tcp_write(sess->pcb, hdr, static_cast<u16_t>(hdrLen), TCP_WRITE_FLAG_COPY) != ERR_OK)
+        {
+            releaseBinaryTx(sess);
+            sendResponse(sess, "ERR Failed to queue framebuffer header\r\n");
+            return true;
+        }
+
+        xil_printf("[CtrlSrv] Streaming framebuffer (%ux%u, %u bytes)\r\n",
+                   (unsigned)w, (unsigned)h, (unsigned)totalBytes);
+        sess->binRemaining = totalBytes;
+        pumpBinaryTx(sess);
         return true;
     }
 

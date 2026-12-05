@@ -235,6 +235,13 @@ uint64_t DisplayDriver::getGlobalTimerCount()
     return readGlobalTimer64();
 }
 
+const uint32_t* DisplayDriver::getActiveFrameBuffer(uint16_t* outWidth, uint16_t* outHeight)
+{
+    if (outWidth)  *outWidth  = APP_DISP_HOR_RES;
+    if (outHeight) *outHeight = APP_DISP_VER_RES;
+    return (s_frontBufIdx == 0) ? s_frame0 : s_frame1;
+}
+
 bool DisplayDriver::consumeTcpFastTmrFlag()
 {
     if (s_tcpFastTmrFlag)
@@ -710,6 +717,7 @@ void DisplayDriver::lvglFlushCb(lv_display_t* disp, const lv_area_t* area, uint8
 
         // Park VDMA on the newly rendered framebuffer for the next VSync
         int frameIdx = (pxMap == reinterpret_cast<uint8_t*>(s_frame0)) ? 0 : 1;
+        s_frontBufIdx = frameIdx;
         s_pendingDisp = disp;
         XAxiVdma_StartParking(&s_vdma, frameIdx, XAXIVDMA_READ);
         s_vdmaFlushPending = 1;

@@ -125,6 +125,7 @@ Vitis 2022.2 BSP의 `xiltimer_v1_1`은 다운카운터인 `XScuTimer`를 업카�
 | `CONNECT <host> [port] [pass]` | 예 | VNC 연결 시작 (기본 포트 5900) | `OK Connecting to 192.168.1.100:5900` |
 | `STOP` / `DISCONNECT` | 예 | VNC 세션 종료 및 대기 화면 복귀 | `OK Stopped` |
 | `STATUS` | 예 | 현재 상태/IP/대상/해상도 조회 | `OK STATE=VNC IP=192.168.1.50 TARGET=... RES=1280x720` |
+| `FRAMEBUFFER` / `CAPTURE` / `SCREENSHOT` | 예 | 현재 HDMI 출력 중인 프런트 프레임버퍼 스냅샷(`XRGB8888`) 스트리밍 전송 | `OK FRAMEBUFFER 1280 720 XRGB8888 3686400\r\n` + 바이너리 3,686,400 B |
 | `QUIT` / `EXIT` | 아니오 | 제어 세션 정상 종료 | `OK Bye` |
 
 ---

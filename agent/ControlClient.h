@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #ifdef _MSC_VER
 #pragma comment(lib, "ws2_32.lib")
@@ -60,6 +61,10 @@ public:
                   std::string& errOut);
     bool stopVnc(std::string& respOut, std::string& errOut);
     bool getStatus(std::string& respOut, std::string& errOut);
+    bool captureFramebuffer(uint16_t& widthOut,
+                            uint16_t& heightOut,
+                            std::vector<uint8_t>& xrgbOut,
+                            std::string& errOut);
     bool ping(std::string& respOut, std::string& errOut);
     bool help(std::string& respOut, std::string& errOut);
     bool quit(std::string& respOut, std::string& errOut);
@@ -73,6 +78,7 @@ public:
 private:
     bool sendAll(const char* data, size_t len, std::string& errOut);
     bool recvLine(std::string& lineOut, std::string& errOut);
+    bool recvExactBytes(uint8_t* dst, size_t len, std::string& errOut);
     static std::string formatWsaError(int code);
 
 private:

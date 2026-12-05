@@ -13,6 +13,8 @@ add_executable(vanadium-agent
     DxgiCapturer.h
     JpegEncoder.cpp
     JpegEncoder.h
+    ImageWriter.cpp
+    ImageWriter.h
     FastVncServer.cpp
     FastVncServer.h
 )

@@ -17,6 +17,7 @@ Vanadium/agent/
 ├── ControlClient.h/.cpp # Winsock2 TCP 제어 클라이언트 (Port 5999, 로컬 LAN IP 자동 감지)
 ├── DxgiCapturer.h/.cpp  # D3D11 + DXGI 1.2 Desktop Duplication, GPU 크롭, 커서 합성, 다운스케일, GDI 폴백
 ├── JpegEncoder.h/.cpp   # Windows WIC 인메모리 Baseline JPEG 인코더 (24bppBGR, 4:2:0 / 4:2:2)
+├── ImageWriter.h/.cpp   # 수신 프레임버퍼(XRGB8888) 파일 저장기 (.png, .bmp, .jpg, .raw)
 ├── FastVncServer.h/.cpp # 초저지연 RFB 3.8 서버 (원자적 1-사각형 Tight JPEG 및 무손실 Raw)
 └── README.md            # 빠른 사용 가이드
 ```
@@ -123,6 +124,7 @@ vanadium-agent.exe <board_ip> [control-options] [command [args...]]
 | `connect <host> [port] [pass]` | 보드를 외부 VNC 서버(TightVNC/UltraVNC 등)에 연결 |
 | `stop` | 보드의 현재 VNC 표시 중지 및 대기 화면 복귀 |
 | `status` | 보드 상태(`STATE`, `IP`, `TARGET`, `RES`) 조회 |
+| `capture [output_file]` | 보드의 현재 HDMI 프레임버퍼를 다운로드해 파일로 저장 (`.png` 기본, `.bmp`, `.jpg`, `.raw`; 별칭: `screenshot`, `framebuffer`, `fb`, 파일명 생략 시 `vanadium_fb_YYYYMMDD_HHMMSS.png` 자동 생성; `shell` 모드에서도 지원) |
 | `ping` | PIN 없이 보드 제어 서버 응답 확인 (`OK PONG`) |
 | `shell` (또는 명령 생략) | 대화형 제어 셸 진입 |
 
@@ -163,7 +165,12 @@ vanadium-agent.exe <board_ip> [control-options] [command [args...]]
 # 6. 기존 VNC 서버가 5900 포트를 사용 중일 때 5901 포트 사용
 .\vanadium-agent.exe 192.168.1.50 --pin 482917 stream --vnc-port 5901
 
-# 7. 보드 상태 확인 / 수동 종료
+# 7. 보드의 현재 HDMI 프레임버퍼 캡처 및 파일 저장 (.png / .bmp / .jpg / .raw)
+.\vanadium-agent.exe 192.168.1.50 --pin 482917 capture screen.png
+.\vanadium-agent.exe 192.168.1.50 --pin 482917 capture screen.bmp
+.\vanadium-agent.exe 192.168.1.50 --pin 482917 capture dump.raw
+
+# 8. 보드 상태 확인 / 수동 종료
 .\vanadium-agent.exe 192.168.1.50 --pin 482917 status
 .\vanadium-agent.exe 192.168.1.50 --pin 482917 stop
 ```

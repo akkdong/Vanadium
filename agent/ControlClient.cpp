@@ -309,6 +309,47 @@ bool ControlClient::recvLine(std::string& lineOut, std::string& errOut)
     }
 }
 
+bool ControlClient::recvExactBytes(uint8_t* dst, size_t len, std::string& errOut)
+{
+    if (m_sock == INVALID_SOCKET)
+    {
+        errOut = "Not connected";
+        return false;
+    }
+
+    size_t received = 0;
+
+    // Drain any bytes already buffered by recvLine() before issuing socket reads
+    if (!m_rxBuffer.empty() && len > 0)
+    {
+        size_t take = (m_rxBuffer.size() < len) ? m_rxBuffer.size() : len;
+        std::memcpy(dst, m_rxBuffer.data(), take);
+        m_rxBuffer.erase(0, take);
+        received += take;
+    }
+
+    while (received < len)
+    {
+        size_t remain = len - received;
+        int req = (remain > 65536u) ? 65536 : static_cast<int>(remain);
+        int n = ::recv(m_sock, reinterpret_cast<char*>(dst + received), req, 0);
+        if (n == SOCKET_ERROR)
+        {
+            errOut = "recv() failed during binary transfer: " + formatWsaError(WSAGetLastError());
+            return false;
+        }
+        if (n == 0)
+        {
+            errOut = "Connection closed by server during binary transfer (" +
+                     std::to_string(received) + "/" + std::to_string(len) + " bytes)";
+            return false;
+        }
+        received += static_cast<size_t>(n);
+    }
+
+    return true;
+}
+
 bool ControlClient::sendCommand(const std::string& command, std::string& respOut, std::string& errOut)
 {
     respOut.clear();
@@ -358,6 +399,55 @@ bool ControlClient::stopVnc(std::string& respOut, std::string& errOut)
 bool ControlClient::getStatus(std::string& respOut, std::string& errOut)
 {
     return sendCommand("STATUS", respOut, errOut);
+}
+
+bool ControlClient::captureFramebuffer(uint16_t& widthOut,
+                                       uint16_t& heightOut,
+                                       std::vector<uint8_t>& xrgbOut,
+                                       std::string& errOut)
+{
+    widthOut  = 0;
+    heightOut = 0;
+    xrgbOut.clear();
+    errOut.clear();
+
+    std::string header;
+    if (!sendCommand("FRAMEBUFFER", header, errOut))
+        return false;
+
+    if (!isOkResponse(header))
+    {
+        errOut = header;
+        return false;
+    }
+
+    unsigned w = 0, h = 0, byteCount = 0;
+    char fmt[32] = {0};
+    if (std::sscanf(header.c_str(), "OK FRAMEBUFFER %u %u %31s %u", &w, &h, fmt, &byteCount) != 4 ||
+        w == 0 || h == 0 || w > 8192 || h > 8192)
+    {
+        errOut = "Unexpected framebuffer header: " + header;
+        return false;
+    }
+
+    const size_t expectedBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+    if (static_cast<size_t>(byteCount) != expectedBytes)
+    {
+        errOut = "Framebuffer size mismatch in header (" + std::to_string(byteCount) +
+                 " != " + std::to_string(expectedBytes) + ")";
+        return false;
+    }
+
+    xrgbOut.resize(expectedBytes);
+    if (!recvExactBytes(xrgbOut.data(), expectedBytes, errOut))
+    {
+        xrgbOut.clear();
+        return false;
+    }
+
+    widthOut  = static_cast<uint16_t>(w);
+    heightOut = static_cast<uint16_t>(h);
+    return true;
 }
 
 bool ControlClient::ping(std::string& respOut, std::string& errOut)

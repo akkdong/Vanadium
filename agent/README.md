@@ -49,11 +49,14 @@ vanadium-agent.exe 192.168.1.50 --pin 482917 stream --test-pattern
 vanadium-agent.exe serve --vnc-port 5900 --quality 78
 ```
 
-### 3. Board Control Commands (External VNC / Status / Stop)
+### 3. Board Control & Framebuffer Capture Commands
 
 ```powershell
 vanadium-agent.exe 192.168.1.50 ping
 vanadium-agent.exe 192.168.1.50 --pin 482917 status
+vanadium-agent.exe 192.168.1.50 --pin 482917 capture screen.png
+vanadium-agent.exe 192.168.1.50 --pin 482917 capture screen.bmp
+vanadium-agent.exe 192.168.1.50 --pin 482917 capture dump.raw
 vanadium-agent.exe 192.168.1.50 --pin 482917 connect 192.168.1.100 5900 mypass
 vanadium-agent.exe 192.168.1.50 --pin 482917 stop
 vanadium-agent.exe 192.168.1.50 --pin 482917

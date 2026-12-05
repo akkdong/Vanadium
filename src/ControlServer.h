@@ -6,6 +6,7 @@
 //   CONNECT <host> [port] [password] - Connect VncClient to remote VNC server
 //   STOP / DISCONNECT                - Stop active VNC client and return to standby
 //   STATUS                           - Query current display/VNC state
+//   FRAMEBUFFER / CAPTURE            - Stream active XRGB8888 HDMI framebuffer
 //   PING                             - Liveness check (responds "OK PONG")
 //   HELP                             - List supported commands
 //   QUIT / EXIT                      - Close control TCP session
@@ -34,6 +35,9 @@ public:
         void (*onStopRequest)(void* userData);
         // Write a concise single-line status summary into outBuf.
         void (*onStatusRequest)(char* outBuf, size_t outBufSize, void* userData);
+        // Provide the active HDMI XRGB8888 framebuffer pointer and dimensions.
+        bool (*onFramebufferRequest)(const uint32_t** outFb, uint16_t* outWidth, uint16_t* outHeight,
+                                     void* userData);
         void* userData;
     };
 
@@ -59,22 +63,29 @@ private:
         char            lineBuf[APP_CTRL_LINE_BUF_SIZE];
         size_t          lineLen;
         bool            lineOverflow;
+        uint8_t*        binOwnedBuf;
+        const uint8_t*  binPtr;
+        size_t          binRemaining;
     };
 
 private:
     static err_t acceptCallback(void* arg, struct tcp_pcb* newpcb, err_t err);
     static err_t recvCallback(void* arg, struct tcp_pcb* tpcb, struct pbuf* p, err_t err);
+    static err_t sentCallback(void* arg, struct tcp_pcb* tpcb, u16_t len);
     static err_t pollCallback(void* arg, struct tcp_pcb* tpcb);
     static void  errCallback(void* arg, err_t err);
 
     err_t onAccept(struct tcp_pcb* newpcb, err_t err);
     err_t onRecv(Session* sess, struct tcp_pcb* tpcb, struct pbuf* p, err_t err);
+    err_t onSent(Session* sess, struct tcp_pcb* tpcb, u16_t len);
     err_t onPoll(Session* sess, struct tcp_pcb* tpcb);
     void  onErr(Session* sess, err_t err);
 
     Session* allocSession();
     bool     closeSession(Session* sess, bool abortPcb);
     void     sendResponse(Session* sess, const char* msg);
+    void     pumpBinaryTx(Session* sess);
+    void     releaseBinaryTx(Session* sess);
     bool     processLine(Session* sess, char* line);
     bool     verifyPin(const char* candidate) const;
 

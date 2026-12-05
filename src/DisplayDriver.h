@@ -23,10 +23,11 @@ public:
     static void enableInterrupts();
 
     // Accessors
-    static lv_display_t* getDisplay();
-    static XScuGic*      getIntc();
-    static uint32_t      getTicksMs();
-    static uint64_t      getGlobalTimerCount();
+    static lv_display_t*   getDisplay();
+    static XScuGic*        getIntc();
+    static uint32_t        getTicksMs();
+    static uint64_t        getGlobalTimerCount();
+    static const uint32_t* getActiveFrameBuffer(uint16_t* outWidth, uint16_t* outHeight);
 
     // Periodic timer flag consumers driven by the 1ms SCU timer ISR
     // (called safely from the bare-metal main loop, never from ISR context)
